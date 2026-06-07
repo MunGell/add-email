@@ -153,15 +153,29 @@ is read from `.env` (`EMAIL_USER`); override with `--email`.
 
 ### Allowing more senders
 
-Each person who should be able to email the agent must be an allowed sender.
-Add them with:
+Each person who should be able to email the agent must be an allowed sender — a
+member of the agent group (owners/admins are implicitly allowed). The simplest
+way, which creates the user record and the membership in one step, is to re-run
+the wiring helper with their address:
 
 ```bash
-ncl members add --user-id email:friend@example.com --agent-group <agent-group-id>
+pnpm exec tsx .claude/skills/add-email/scripts/wire-email.ts --user-id email:friend@example.com
 ```
 
-Or re-run `wire-email.ts` with their `--user-id`. To open the channel to anyone
-(not recommended — spam and prompt-injection exposure), re-run with
+It re-applies the same (idempotent) shared-inbox settings and adds the new
+sender. No restart needed — the access gate checks membership on each inbound
+email.
+
+Alternatively, if that user has already emailed the agent at least once (so their
+user record already exists), add the membership directly with `ncl` — note this
+is approval-gated and takes the agent-group id:
+
+```bash
+ncl members add --user email:friend@example.com --group <agent-group-id>
+```
+
+To open the channel to anyone instead of keeping an allowlist (not recommended —
+spam and prompt-injection exposure), re-run `wire-email.ts` with
 `--sender-policy public`, or `--sender-policy request_approval` to be asked to
 approve each new sender.
 

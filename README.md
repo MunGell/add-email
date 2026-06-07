@@ -1,4 +1,4 @@
-# nanoclaw-email-channel
+# NanoClaw email channel
 
 A native **email** channel for [NanoClaw](https://github.com/nanocoai/nanoclaw) —
 lets an agent operate over email via IMAP (inbound) and SMTP (outbound), with
@@ -26,7 +26,7 @@ This repository is self-contained: it holds both the adapter source and the
 ## Layout
 
 ```
-nanoclaw-email-channel/
+add-email/
   README.md                  ← this file
   SPEC.md                    ← design specification
   add-email/                 ← the skill (copy into .claude/skills/) — the only shipped part
@@ -50,13 +50,19 @@ nanoclaw-email-channel/
 
 ## Install
 
-From your NanoClaw project root:
+Install the `add-email` skill into your NanoClaw project, then run it.
+
+**Option A — with Claude Code (recommended).** From your NanoClaw project, prompt
+Claude Code:
+
+> Add new skill from https://github.com/MunGell/add-email/tree/main/add-email
+
+It fetches the skill into `.claude/skills/add-email/`. Then run `/add-email`.
+
+**Option B — manual.** Clone this repo and copy the skill directory in:
 
 ```bash
-# 1. Drop the skill in (clone this repo somewhere, then copy the skill dir)
-cp -R /path/to/nanoclaw-email-channel/add-email .claude/skills/add-email
-
-# 2. Run the skill
+cp -R /path/to/add-email/add-email .claude/skills/add-email
 /add-email
 ```
 

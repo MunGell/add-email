@@ -14,10 +14,14 @@
  *   messaging_group_agents  engage_mode = 'pattern', engage_pattern = '.'
  *                           sender_scope = 'known'     (only allowlisted senders)
  *                           session_mode = 'per-thread' (one session per thread)
+ *   agent_destinations      channel destination named 'email'    (so the agent can
+ *                           address its reply back to the email thread; without it
+ *                           the agent falls back to another destination, e.g. a
+ *                           Telegram DM, and answers there instead)
  *
  * It also adds the operator as a member of the agent group so they pass the
  * access gate under the strict policy. Add more allowed senders later by
- * re-running with a different --user-id, or via `ncl members add`.
+ * re-running with a different --user-id.
  *
  * This writes directly to the central DB (data/v2.db) with raw SQL against the
  * current schema, so it is self-contained and location-independent — it does
@@ -131,6 +135,16 @@ function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Mirror of core's destination-name normalizer (migration 004 / createMessagingGroupAgent). */
+function normalizeName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'unnamed'
+  );
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const now = new Date().toISOString();
@@ -201,10 +215,9 @@ async function main(): Promise<void> {
     let mgId: string;
     if (existingMg) {
       mgId = existingMg.id;
-      db.prepare('UPDATE messaging_groups SET is_group = 1, unknown_sender_policy = ? WHERE id = ?').run(
-        args.senderPolicy,
-        mgId,
-      );
+      db.prepare(
+        "UPDATE messaging_groups SET is_group = 1, unknown_sender_policy = ?, name = COALESCE(name, 'Email') WHERE id = ?",
+      ).run(args.senderPolicy, mgId);
     } else {
       mgId = generateId('mg');
       db.prepare(
@@ -233,9 +246,50 @@ async function main(): Promise<void> {
       ).run(generateId('mga'), mgId, ag.id, args.sessionMode, now);
     }
 
-    return mgId;
+    // 5. Destination registration. The standard wiring path
+    //    (createMessagingGroupAgent) auto-creates an agent_destinations row;
+    //    since we insert the wiring directly we must too. Without it the agent
+    //    has no `email` destination to address replies to, so it falls back to
+    //    whatever destination it does have (e.g. a Telegram DM) and answers
+    //    there instead of in the email thread. Mirrors core's logic and name
+    //    normalization (migration 004 / createMessagingGroupAgent). Guarded:
+    //    agent_destinations only exists when the agent-to-agent module is
+    //    installed; without it there are no destinations and replies go to the
+    //    session origin anyway, so skipping is correct.
+    let destName: string | null = null;
+    const hasDestinations = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_destinations'")
+      .get();
+    if (hasDestinations) {
+      const existingDest = db
+        .prepare(
+          "SELECT local_name FROM agent_destinations WHERE agent_group_id = ? AND target_type = 'channel' AND target_id = ?",
+        )
+        .get(ag.id, mgId) as { local_name: string } | undefined;
+      if (existingDest) {
+        destName = existingDest.local_name;
+      } else {
+        const mgName = (
+          db.prepare('SELECT name FROM messaging_groups WHERE id = ?').get(mgId) as { name: string | null }
+        ).name;
+        const base = normalizeName(mgName || `email-${mgId.slice(0, 8)}`);
+        let localName = base;
+        let suffix = 2;
+        while (db.prepare('SELECT 1 FROM agent_destinations WHERE agent_group_id = ? AND local_name = ?').get(ag.id, localName)) {
+          localName = `${base}-${suffix}`;
+          suffix++;
+        }
+        db.prepare(
+          `INSERT INTO agent_destinations (agent_group_id, local_name, target_type, target_id, created_at)
+           VALUES (?, ?, 'channel', ?, ?)`,
+        ).run(ag.id, localName, mgId, now);
+        destName = localName;
+      }
+    }
+
+    return { mgId, destName };
   });
-  const mgId = tx();
+  const { mgId, destName } = tx();
 
   console.log('');
   console.log('Email channel wired.');
@@ -243,9 +297,10 @@ async function main(): Promise<void> {
   console.log(`  agent:        ${ag.name} (${ag.id})`);
   console.log(`  allowed:      ${userId}`);
   console.log(`  sender policy: ${args.senderPolicy}   session mode: ${args.sessionMode}`);
+  if (destName) console.log(`  destination:  ${destName}  (the agent replies to="${destName}" → this thread)`);
   console.log('');
   console.log('Email that address from the allowed sender — the agent replies in-thread.');
-  console.log('Add more senders with: ncl members add --user-id email:other@example.com --agent-group ' + ag.id);
+  console.log('Add more senders by re-running this script with a different --user-id (it creates the user + membership).');
   db.close();
 }
 

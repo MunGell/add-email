@@ -1,0 +1,10 @@
+# Standalone pnpm settings for this repo. No `packages:` key — this is a
+# single-package repo, not a monorepo. (Also isolates it from any parent
+# workspace when developed inside a NanoClaw checkout.)
+#
+# better-sqlite3 ships a native binding; allow its install script to run so the
+# prebuilt binary is fetched. Used only by the per-thread reply store at runtime.
+# (pnpm 11 may also prompt `pnpm approve-builds`; this is the pnpm 10 form that
+# NanoClaw itself uses.)
+onlyBuiltDependencies:
+  - better-sqlite3
